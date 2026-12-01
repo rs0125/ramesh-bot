@@ -117,6 +117,24 @@ uploaded with AES256 server-side encryption to
 The same file remains under `/var/backups/wareongo-sales-bot/` on EC2. S3's existing daily-prefix
 retention applies to the off-instance copy.
 
+### WhatsApp connects repeatedly without producing a QR
+
+On 1 December 2026, the installed Baileys rc14 default protocol version
+`2.3000.1043857760` failed an isolated, unpaired EC2 handshake with code `405` in
+4.7 seconds. The same SDK and host reached the QR stage in 0.95 seconds using the
+[Baileys-maintained version](https://github.com/WhiskeySockets/Baileys/blob/master/src/Defaults/index.ts)
+`2.3000.1056491763`. The admin, HTTPS proxy and databases remained healthy; relink
+had already backed up and reset auth successfully. No live account credentials,
+QR contents or messages were used in the comparison.
+
+The session adapter now resolves that maintainer version before opening each
+socket, with a five-second deadline and fallback to the last resolved version
+(initially the tested version above). It parses only the numeric tuple; it does
+not execute downloaded source. A `405` stops automatic retries and records a
+version-specific error in admin activity. **Reconnect** fetches the version again;
+repeatedly clearing authentication cannot repair a protocol-version rejection.
+Connection-close logs retain only the numeric reason, never provider payloads.
+
 ### Stored state
 
 - Live SQLite database: `/var/lib/wareongo-sales-bot/bot.db`, private to `wareongo-bot`.

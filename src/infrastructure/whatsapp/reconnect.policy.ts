@@ -1,7 +1,10 @@
 /** Classifies session failures and calculates bounded backoff without opening sockets. */
 import { DisconnectReason } from '@whiskeysockets/baileys';
 
+export const VERSION_REJECTED = 405;
+
 const terminalCodes: ReadonlySet<number> = new Set([
+  VERSION_REJECTED,
   DisconnectReason.loggedOut,
   DisconnectReason.badSession,
   DisconnectReason.connectionReplaced,

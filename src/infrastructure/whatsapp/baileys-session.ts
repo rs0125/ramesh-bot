@@ -16,6 +16,7 @@ import { privateTransportLogger } from './sdk-logger.js';
 import { persistableMessageContent } from './media-privacy.js';
 import { TransportFeedback } from './transport-feedback.js';
 import { TypingPresence } from './typing-presence.js';
+import { createWebVersionResolver } from './web-version.js';
 
 export interface WhatsAppSession {
   readonly botJids: readonly string[];
@@ -84,7 +85,9 @@ export function createSessionFactory(
   // The SDK's warn/error paths can contain raw nodes, identifiers and provider errors.
   // Keep application-authored logs separate from this strict third-party boundary.
   const transportLogger = privateTransportLogger(logger);
+  const resolveVersion = createWebVersionResolver();
   return async (onFatal) => {
+    const version = await resolveVersion();
     const auth = await createAuthStore(db, encryptionKey, (error) => onFatal?.(error));
     const groups = new Map<string, { value: GroupMetadata; expiresAt: number }>();
     const groupMetadata = async (id: string) => {
@@ -96,6 +99,7 @@ export function createSessionFactory(
       return value;
     };
     const socket = makeWASocket({
+      version,
       auth: auth.state,
       logger: transportLogger,
       markOnlineOnConnect: false,

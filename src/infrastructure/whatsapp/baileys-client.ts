@@ -9,7 +9,7 @@ import type {
 } from '../../modules/greetings/greeting.types.js';
 import type { SessionFactory, WhatsAppSession } from './baileys-session.js';
 import { toGreetingCandidate, toInboxCandidate } from './message.mapper.js';
-import { disconnectCode, reconnectDelay } from './reconnect.policy.js';
+import { disconnectCode, reconnectDelay, VERSION_REJECTED } from './reconnect.policy.js';
 import { SerialQueue } from '../../lib/serial-queue.js';
 import { AuthStorageError } from '../database/auth-store.js';
 import type { DurableMessages } from './durable-messages.js';
@@ -184,7 +184,12 @@ export class BaileysClient {
     }
     if (update.connection !== 'close') return;
     this.replies?.abort();
-    this.scheduleReconnect(disconnectCode(update.lastDisconnect?.error));
+    const code = disconnectCode(update.lastDisconnect?.error);
+    this.options.logger.warn(
+      { event: 'whatsapp_disconnected', code },
+      'WhatsApp connection closed',
+    );
+    this.scheduleReconnect(code);
   }
 
   private scheduleReconnect(code: number | undefined): void {
@@ -192,7 +197,12 @@ export class BaileysClient {
     const delay = (this.options.retryDelay ?? reconnectDelay)(code, this.reconnectAttempts++);
     if (delay === null) {
       this.running = false;
-      this.update('error', 'Session ended. Check linked devices or relink the account.');
+      this.update(
+        'error',
+        code === VERSION_REJECTED
+          ? 'WhatsApp rejected the client version (405). Reconnect to refresh it.'
+          : 'Session ended. Check linked devices or relink the account.',
+      );
       return;
     }
     this.update('reconnecting', 'Connection interrupted; retrying automatically');

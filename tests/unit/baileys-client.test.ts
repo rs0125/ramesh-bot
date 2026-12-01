@@ -324,6 +324,53 @@ test('reconnect delays are bounded and revoked sessions are terminal', () => {
   );
   assert.equal(reconnectDelay(DisconnectReason.restartRequired, 5), 500);
   assert.equal(reconnectDelay(DisconnectReason.connectionReplaced, 0), null);
+  assert.equal(reconnectDelay(405, 0), null, 'a rejected version must not spin indefinitely');
+});
+
+test('a rejected protocol version shows the cause and allows a fresh manual connection', async () => {
+  const sessions: FakeSession[] = [];
+  const logs: string[] = [];
+  const client = new BaileysClient({
+    createSession: async () => {
+      const session = new FakeSession();
+      sessions.push(session);
+      return session;
+    },
+    logger: pino(
+      { level: 'warn' },
+      {
+        write: (line: string) => {
+          logs.push(line);
+        },
+      },
+    ),
+    onQr() {},
+    handleMessage: async () => 'ignored',
+  });
+  try {
+    await client.start();
+    sessions[0]!.events.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: {
+        error: {
+          output: { statusCode: 405 },
+          data: { private: 'PRIVATE_PROVIDER_SENTINEL' },
+        },
+      },
+    });
+    assert.equal(client.getStatus().state, 'error');
+    assert.equal(client.getStatus().qr, null);
+    assert.match(client.getStatus().events[0]!.message, /version \(405\).*Reconnect/);
+    assert.equal(JSON.parse(logs[0]!).code, 405);
+    assert.ok(!logs.join('').includes('PRIVATE_PROVIDER_SENTINEL'));
+    await client.start();
+    assert.equal(sessions[0]!.closed, true);
+    assert.equal(sessions.length, 2);
+    sessions[1]!.events.emit('connection.update', { qr: 'synthetic-qr' });
+    assert.equal(client.getStatus().state, 'pairing');
+  } finally {
+    await client.stop();
+  }
 });
 
 test('a flood is bounded and admitted messages drain in order', async () => {
