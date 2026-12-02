@@ -35,6 +35,8 @@ export interface WriteProposalPayload {
   arguments: Record<string, unknown>;
   idempotencyArgument: string;
   summary: string;
+  /** Server-computed confirmation text from the contract's preview tool, shown verbatim. */
+  previewText?: string;
   /** Bounded source evidence, not an instruction or transport identity assertion. */
   source: unknown;
   parentOperationId?: string;

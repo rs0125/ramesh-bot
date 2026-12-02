@@ -35,6 +35,8 @@ export class ContextEngineServices {
                 operationId: string,
                 signal?: AbortSignal,
               ) => this.gateway.callWrite!(identity, name, args, operationId, signal),
+              preview: (name: string, args: Record<string, unknown>, signal?: AbortSignal) =>
+                read(name, args, signal),
             },
           }
         : {}),

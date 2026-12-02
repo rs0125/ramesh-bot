@@ -19,7 +19,13 @@ Reads and writes use separate ports. `ContextToolRun`, conversation recall, evid
 
 Omitted policy defaults to `confirmation`. The model cannot choose the policy, downgrade it from source content or infer it from a tool name. The frozen operation includes its policy and authenticated tool contract; a changed live contract requires review of a fresh operation, never silent promotion of an old proposal. New tools can use either path without a new agent or graph branch. Policy is an owner decision per capability, not a claim that every create or update is low risk.
 
-Current Context Engine actions declare `direct_request`: GIS point creation, its guarded compensation, CRM RFQ creation, owned RFQ detail editing and guarded undo, Gmail draft creation and editing. Future actions such as sending an email or destructive record changes should declare `confirmation` when exposed. Those capabilities are not implied by the generic writer. Gmail never sends email; it creates or edits an owned app-created draft for the user to review in Gmail.
+Current Context Engine actions declare `direct_request`: GIS point creation, its guarded compensation, CRM RFQ creation, owned RFQ detail editing and guarded undo, Gmail draft creation and editing. Deal edits (`update_crm_requirement`) declare `confirmation` with a server preview.
+
+### Server previews
+
+A `confirmation` contract may add `preview: { tool, hashArgument, textField }`. When staging, the runtime calls that read-only tool with the model's arguments, minus the operation ID, source text and hash. It shows `textField` verbatim as the confirmation card and freezes the returned hash into `hashArgument`. The hash argument is hidden from the model's schema, so the model can neither see nor supply it. A preview without a hash means nothing would change: nothing is staged, and the model is told so. A preview error stages nothing and passes on only the server's stable recovery code (for example `CRM_ASSIGNEE_AMBIGUOUS`). Context Engine recomputes the change at confirmation and refuses one that no longer matches the hash or the record version. Refusals that a retry cannot fix get a plain "Nothing was saved" reply without a retry suggestion. Workers older than this field reject such tools, so deploy Ramesh before Context Engine advertises one.
+
+Future actions such as sending an email or destructive record changes should declare `confirmation` when exposed. Those capabilities are not implied by the generic writer. Gmail never sends email; it creates or edits an owned app-created draft for the user to review in Gmail.
 
 ## Flow
 

@@ -55,6 +55,16 @@ const contractSchema = z
       .strict()
       .optional(),
     idempotencyArgument: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
+    // Server-computed confirmation: the runtime calls this read tool with the staged arguments,
+    // shows its text verbatim and freezes its hash into hashArgument. The model supplies neither.
+    preview: z
+      .object({
+        tool: z.string().regex(TOOL_NAME),
+        hashArgument: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
+        textField: z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]{0,63}$/),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export const writeBindingSchema = z
@@ -160,6 +170,17 @@ export function contextWriteDescriptor(tool: ContextToolDefinition): boolean {
           !Array.isArray(tool.inputSchema.required) ||
           !tool.inputSchema.required.includes(name),
       ))
+  )
+    return false;
+  const preview = contract.preview;
+  if (
+    preview &&
+    (contract.executionMode !== 'confirmation' ||
+      preview.tool === tool.name ||
+      [contract.idempotencyArgument, contract.sourceTextArgument].includes(preview.hashArgument) ||
+      properties[preview.hashArgument]?.type !== 'string' ||
+      !Array.isArray(tool.inputSchema.required) ||
+      !tool.inputSchema.required.includes(preview.hashArgument))
   )
     return false;
   const operation = properties[contract.idempotencyArgument];

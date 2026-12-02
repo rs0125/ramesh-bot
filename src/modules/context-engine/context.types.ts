@@ -190,4 +190,10 @@ export interface BoundContextWriter {
     operationId: string,
     signal: AbortSignal,
   ): Promise<ContextWriteResult>;
+  /** Read-only preview named by a write contract; same signed employee transport as reads. */
+  preview?(
+    name: string,
+    args: Record<string, unknown>,
+    signal: AbortSignal,
+  ): Promise<ContextEvidence>;
 }
