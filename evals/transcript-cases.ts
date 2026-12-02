@@ -25,7 +25,7 @@ Add this to CRM as a new separate RFQ.`;
 
 export interface TranscriptCase {
   id: string;
-  mode: 'rfq' | 'notes' | 'recall';
+  mode: 'rfq' | 'notes' | 'recall' | 'requirements';
   provenance: string;
   turns: readonly string[];
   expectations: readonly string[];

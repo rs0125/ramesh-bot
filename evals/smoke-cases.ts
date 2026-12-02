@@ -28,6 +28,7 @@ import {
   type RfqSmokeEffects,
 } from './lib/smoke-checks.js';
 import { istInstant } from './lib/scheduling-outcomes.js';
+import type { RequirementEffects } from './lib/requirement-checks.js';
 
 export type SmokeConversationCase = ConversationCase & {
   runner: 'conversation';
@@ -51,12 +52,23 @@ export interface SmokePersonalCase {
   personal: PersonalSmokeOutcome;
   contains?: readonly RegExp[];
 }
-export type SmokeCase = SmokeConversationCase | SmokeRfqCase | SmokePersonalCase;
+/** Confirmed deal edits over the synthetic requirement CRM (see evals/requirement-cases.ts). */
+export interface SmokeRequirementCase extends TranscriptCase {
+  runner: 'transcript';
+  mode: 'requirements';
+  category: 'crm';
+  requirement: RequirementEffects;
+}
+export type SmokeCase =
+  | SmokeConversationCase
+  | SmokeRfqCase
+  | SmokeRequirementCase
+  | SmokePersonalCase;
 
 /** Cases that do not run in the conversation loop itself. */
 export function isDelegatedSmokeCase(scenario: {
   id: string;
-}): scenario is SmokeRfqCase | SmokePersonalCase {
+}): scenario is SmokeRfqCase | SmokeRequirementCase | SmokePersonalCase {
   return (
     'runner' in scenario && (scenario.runner === 'transcript' || scenario.runner === 'scheduling')
   );

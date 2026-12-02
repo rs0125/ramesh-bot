@@ -248,6 +248,10 @@ Context state is encrypted locally with a per-run key. Transcripts, source evide
 
 Price profiles use the existing `usagePricesSchema`. Review current provider prices and ceilings before running; this harness caps exact rendered input at 96k, below Luna's long-context pricing threshold. A short live scenario tests app-owned summary/pins/recall, not the 64k native worker compaction threshold.
 
+## Deal-edit suite
+
+[`requirement-cases.ts`](requirement-cases.ts) holds four multi-turn conversations over the synthetic requirement CRM ([`requirement-fixture.ts`](../scripts/lib/requirement-fixture.ts)), using the production graph and write service: edit then confirm, a revision before confirming, an ambiguous assignee that needs a clarifying turn, and a deal edited in CRM between proposal and confirmation. `{{CONFIRM}}` and `{{CANCEL}}` turns reply with the code Ramesh last showed. Hard checks count saves and change-log notes per turn, require a confirmation card only where expected, reject success claims without a save, and verify the final deal values; wording is left to the grader. Run with `--suite requirements --max-trials 4 --max-usd 2` (Luna agent and grader, one trial each). The deterministic equivalents are in `tests/unit/requirement-confirmations.test.ts`.
+
 ## Smoke suite
 
 A fixed 12-case screen of live behaviour, run with a Luna agent and Luna grader, one trial per case, after every `SALES_PROMPT_VERSION` bump (`src/modules/assistant/sales-prompts.ts`). The cases live in [`smoke-cases.ts`](smoke-cases.ts), with IDs `smoke-01-greeting` to `smoke-12-conditional-reminder`. One `conversation-run` campaign uses three existing execution paths:

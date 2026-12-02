@@ -43,8 +43,11 @@ import {
   isDelegatedSmokeCase,
   type SmokeCase,
   type SmokePersonalCase,
+  type SmokeRequirementCase,
   type SmokeRfqCase,
 } from './smoke-cases.js';
+import { REQUIREMENT_CASES } from './requirement-cases.js';
+import { requirementChecks } from './lib/requirement-checks.js';
 import { runTranscriptTrial, validateTranscriptCatalogue } from './lib/transcript-trial.js';
 import { FALLBACK_REPLY, personalSmokeChecks, rfqSmokeChecks } from './lib/smoke-checks.js';
 import {
@@ -85,6 +88,7 @@ if (
     'recovery',
     'latency',
     'smoke',
+    'requirements',
   ].includes(values.suite!)
 )
   throw new Error('Unknown suite');
@@ -92,26 +96,28 @@ if (
 const poolCases: readonly (ConversationCase | SmokeCase)[] =
   values.suite === 'smoke'
     ? SMOKE_CASES
-    : values.suite === 'latency'
-      ? LATENCY_CASES
-      : values.suite === 'conversation'
-        ? CONVERSATION_CASES
-        : values.suite === 'journeys'
-          ? JOURNEY_CASES
-          : values.suite === 'adversarial'
-            ? ADVERSARIAL_CASES
-            : values.suite === 'pagination'
-              ? PAGINATION_CASES
-              : values.suite === 'recovery'
-                ? RECOVERY_CASES
-                : [
-                    ...CONVERSATION_CASES,
-                    ...JOURNEY_CASES,
-                    ...ADVERSARIAL_CASES,
-                    ...PAGINATION_CASES,
-                    ...RECOVERY_CASES,
-                    ...LATENCY_CASES,
-                  ];
+    : values.suite === 'requirements'
+      ? REQUIREMENT_CASES
+      : values.suite === 'latency'
+        ? LATENCY_CASES
+        : values.suite === 'conversation'
+          ? CONVERSATION_CASES
+          : values.suite === 'journeys'
+            ? JOURNEY_CASES
+            : values.suite === 'adversarial'
+              ? ADVERSARIAL_CASES
+              : values.suite === 'pagination'
+                ? PAGINATION_CASES
+                : values.suite === 'recovery'
+                  ? RECOVERY_CASES
+                  : [
+                      ...CONVERSATION_CASES,
+                      ...JOURNEY_CASES,
+                      ...ADVERSARIAL_CASES,
+                      ...PAGINATION_CASES,
+                      ...RECOVERY_CASES,
+                      ...LATENCY_CASES,
+                    ];
 const filters = values.case?.split(',').map((value) => value.trim());
 const cases = poolCases.filter(
   (c) => !filters || filters.includes(c.id) || filters.includes(c.category ?? ''),
@@ -128,7 +134,8 @@ const spendingPolicy = assertEvalRun(
   values,
 );
 const smokeRfqCases = cases.filter(
-  (c): c is SmokeRfqCase => isDelegatedSmokeCase(c) && c.runner === 'transcript',
+  (c): c is SmokeRfqCase | SmokeRequirementCase =>
+    isDelegatedSmokeCase(c) && c.runner === 'transcript',
 );
 const smokePersonalCases = cases.filter(
   (c): c is SmokePersonalCase => isDelegatedSmokeCase(c) && c.runner === 'scheduling',
@@ -144,8 +151,8 @@ const loaded = loadAssistantConfig({
 });
 if (!loaded) throw new Error('OPENAI_API_KEY is required; do not pass it as a command argument');
 // Construct the RFQ write catalogue for the provider before any paid request.
-if (smokeRfqCases.length)
-  await validateTranscriptCatalogue('rfq', loaded.toolLoadingMode ?? 'eager');
+for (const mode of new Set(smokeRfqCases.map((c) => c.mode)))
+  await validateTranscriptCatalogue(mode, loaded.toolLoadingMode ?? 'eager');
 const runId = `${new Date().toISOString().replaceAll(':', '-')}-${randomUUID().slice(0, 8)}`;
 const directory = values.output
   ? pathToFileURL(join(resolve(values.output), runId) + '/')
@@ -278,14 +285,31 @@ async function judgeDelegated(
 }
 
 /** Smoke RFQ case: production graph and write service over the synthetic transcript CRM. */
-async function smokeRfqTrial(scenario: SmokeRfqCase, trial: number) {
+async function smokeRfqTrial(scenario: SmokeRfqCase | SmokeRequirementCase, trial: number) {
   const started = Date.now();
-  const record = await runTranscriptTrial(scenario, provider, config, {
-    beforeTurn: (index, fixture) => {
-      if (index === scenario.effects.uncertainCreateTurn) fixture.state.uncertainNextCreate = true;
-    },
-    checks: (index, fixture, turn) => rfqSmokeChecks(scenario.effects, index, fixture, turn),
-  });
+  const record = await runTranscriptTrial(
+    scenario,
+    provider,
+    config,
+    scenario.mode === 'requirements'
+      ? {
+          beforeTurn: (index, fixture) => {
+            if (index === 0 && scenario.requirement.noAccess)
+              fixture.requirement!.state.editable = false;
+            const edit = scenario.requirement.crmEdit;
+            if (edit && index === edit.beforeTurn) fixture.requirement!.editInCrm(edit.changes);
+          },
+          checks: (index, fixture, turn) =>
+            requirementChecks(scenario.requirement, index, fixture, turn),
+        }
+      : {
+          beforeTurn: (index, fixture) => {
+            if (index === scenario.effects.uncertainCreateTurn)
+              fixture.state.uncertainNextCreate = true;
+          },
+          checks: (index, fixture, turn) => rfqSmokeChecks(scenario.effects, index, fixture, turn),
+        },
+  );
   record.trial = trial;
   record.category = scenario.category;
   if (record.turns.length === scenario.turns.length)

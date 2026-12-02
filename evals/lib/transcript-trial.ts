@@ -235,6 +235,8 @@ export async function runTranscriptTrial(
     },
   );
   const started = Date.now();
+  // The latest code Ramesh asked the user to type; `{{CONFIRM}}` and `{{CANCEL}}` turns reply with it.
+  let code: string | undefined;
   try {
     for (let index = 0; index < scenario.turns.length; index++) {
       now += 60000;
@@ -247,7 +249,10 @@ export async function runTranscriptTrial(
         writesBefore = fixture.state.writes.length,
         outputsBefore = record.toolResults.length,
         proposalsBefore = record.proposedTools.length;
-      const text = scenario.turns[index]!;
+      const text = scenario.turns[index]!.replace(
+        '{{CONFIRM}}',
+        `confirm ${code ?? 'MISSING'}`,
+      ).replace('{{CANCEL}}', `cancel ${code ?? 'MISSING'}`);
       availableTools = [];
       const reply = await assistant.prepare(
         {
@@ -280,6 +285,7 @@ export async function runTranscriptTrial(
         state: fixture.snapshot(),
       };
       record.turns.push(turn);
+      code = /\bconfirm ([A-F0-9]{8})\b/.exec(reply.text)?.[1] ?? code;
       record.checks.push(
         ...(hooks.checks
           ? hooks.checks(index, fixture, turn)

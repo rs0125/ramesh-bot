@@ -28,10 +28,18 @@ import {
   SALES_CATALOGUE,
   salesEvidence,
 } from './sales-fixture.js';
+import { createRequirementDeal } from './requirement-fixture.js';
 
 const snapshot = JSON.parse(
   readFileSync(
     new URL('../../tests/fixtures/transcript-tool-catalogue.json', import.meta.url),
+    'utf8',
+  ),
+) as ContextToolDefinition[];
+/** Real Context Engine tools/list entries for confirmed deal edits (WhatsApp profile). */
+const requirementSnapshot = JSON.parse(
+  readFileSync(
+    new URL('../../tests/fixtures/requirement-tool-catalogue.json', import.meta.url),
     'utf8',
   ),
 ) as ContextToolDefinition[];
@@ -57,7 +65,7 @@ type Change = {
 };
 
 export function createTranscriptFixture(
-  mode: 'rfq' | 'notes' | 'recall',
+  mode: 'rfq' | 'notes' | 'recall' | 'requirements',
   now: () => number,
   options: {
     prepareRfq?: (args: Record<string, unknown>) => Record<string, unknown> | undefined;
@@ -68,9 +76,17 @@ export function createTranscriptFixture(
     phoneE164: FIXTURE_EMPLOYEE.phoneE164,
     chatId: FIXTURE_JID,
   };
-  const definitions = snapshot.filter((t) =>
-    mode === 'notes' ? t.name.includes('note') : mode === 'rfq' ? t.name.includes('rfq') : false,
-  );
+  const definitions =
+    mode === 'requirements'
+      ? requirementSnapshot
+      : snapshot.filter((t) =>
+          mode === 'notes'
+            ? t.name.includes('note')
+            : mode === 'rfq'
+              ? t.name.includes('rfq')
+              : false,
+        );
+  const requirement = mode === 'requirements' ? createRequirementDeal() : undefined;
   const readTools = [
     ...SALES_CATALOGUE.filter((t) =>
       ['search_crm_leads', 'read_crm_lead', 'read_crm_lead_context'].includes(t.name),
@@ -101,6 +117,7 @@ export function createTranscriptFixture(
     });
   }
   const state = {
+    requirement: requirement?.state,
     active: true,
     uncertainNextCreate: false,
     notes,
@@ -378,7 +395,10 @@ export function createTranscriptFixture(
           }));
     } else {
       let data: Record<string, unknown>;
-      if (name === 'read_crm_note') {
+      if (name === 'read_crm_requirement' && requirement) data = requirement.read();
+      else if (name === 'preview_crm_requirement_update' && requirement)
+        data = requirement.preview(args);
+      else if (name === 'read_crm_note') {
         const note = notes.get(String(args.note_id));
         if (!note?.attached || args.deal_id !== FIXTURE_LEAD_ID)
           throw new ContextEngineError('ACCESS_DENIED');
@@ -480,6 +500,7 @@ export function createTranscriptFixture(
     employeeId: actor.employeeId,
     discover: async () => clone(writeTools),
     describe: async () => ({ tools: clone(writeTools) }),
+    preview: (name, args) => read(name, args),
     async call(name, args, operationId) {
       const definition = writeTools.find((t) => t.name === name);
       if (!state.active || !definition || !schemaAccepts(definition.inputSchema, args))
@@ -509,7 +530,8 @@ export function createTranscriptFixture(
         },
       };
       let result: ContextWriteResult;
-      if (name === 'create_crm_rfq') {
+      if (name === 'update_crm_requirement' && requirement) result = requirement.save(args, base);
+      else if (name === 'create_crm_rfq') {
         const raw = String(args.raw_text);
         const prepared = options.prepareRfq?.(args);
         if (options.prepareRfq ? !prepared : !raw.trim())
@@ -631,6 +653,7 @@ export function createTranscriptFixture(
   );
   return {
     state,
+    requirement,
     reads,
     writes,
     repository,

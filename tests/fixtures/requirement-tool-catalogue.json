@@ -1,0 +1,850 @@
+[
+  {
+    "name": "read_crm_requirement",
+    "title": "Read a deal you can edit",
+    "description": "Read one live deal the current employee may edit: admins any deal, everyone else deals they own, created, or are primary or secondary assignee on. Returns current details, stage options, assignees and the exact updated_at needed to prepare a change, or editable=false with the reason when the employee cannot edit it (tell them who can). Read immediately before preparing every change; this read never authorizes one. Text marked normalized_display is cleaned display text, not an exact stored value. The description is not editable; offer a note instead.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Exact opportunity ID from CRM search or read_crm_requirement."
+        }
+      },
+      "required": ["id"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "_meta": {
+      "wareongo/tool-discovery-v1": {
+        "capability": "crm",
+        "description": "Find permitted customer deals and RFQs, inspect requirements and activity, assess warehouse shortlists, and make authorized RFQ or note changes.",
+        "loading": "deferred"
+      },
+      "wareongo/context-read-v1": {
+        "requiredScopes": ["crm:read", "crm.requirements:write"],
+        "sourceFamily": "crm"
+      }
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "source_path": {
+          "type": "string"
+        },
+        "status": {
+          "type": "number",
+          "const": 200
+        },
+        "data": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string"
+            },
+            "generatedAt": {
+              "type": "string"
+            },
+            "toolName": {
+              "type": "string"
+            },
+            "argumentsSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          "required": ["requestId", "generatedAt", "toolName", "argumentsSha256"],
+          "additionalProperties": {}
+        }
+      },
+      "required": ["source_path", "status", "data", "meta"],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "name": "preview_crm_requirement_update",
+    "title": "Preview a deal change for confirmation",
+    "description": "Read-only: prepare one explicitly requested change to a deal and return the exact before/after diff, confirmation_text and preview_hash. Nothing is saved. Use the id and exact updated_at from read_crm_requirement and supply only the fields the employee asked to change; null clears an optional value. Editable: title, company, city, micromarket, requirement (with a title carrying it), budget, contact name and Indian phone, lead source, lease duration, repeat client, priority 1–5, stage, reason deal lost, next follow-up, last contacted, primary and secondary assignee. Dates are India dates (YYYY-MM-DD) resolved from the message time; add THH:mm only when the user gave a time. Assignees are names or wareongo.com emails; an ambiguous or unknown person is rejected, so ask which person. Preserve budget currency, basis and period. If no_change is true, tell the employee nothing needs changing.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Exact opportunity ID from CRM search or read_crm_requirement."
+        },
+        "expected_updated_at": {
+          "type": "string",
+          "maxLength": 40,
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "Exact updated_at from a fresh read_crm_requirement. Never invent or normalize it."
+        },
+        "changes": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "description": "Complete replacement deal title. Supply it when the user renames the deal, and with every requirement change so the title keeps ranges the numeric size cannot.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+            },
+            "company_name": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "city": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "micro_market": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requirement": {
+              "description": "Full new space/capacity with explicit unit; preserve bounds and ranges. Also supply the updated title. Never convert a range or non-sqft capacity into an exact square-foot amount.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+            },
+            "budget": {
+              "description": "Complete replacement budget preserving currency, area basis, period and range. When changing only an amount, preserve the currently explicit basis and period. Never replace a per-sqft monthly budget with a monthly total.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "poc_name": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "poc_phone": {
+              "description": "New explicitly supplied Indian number, or null only when asked to clear it. Never reconstruct masked contact data.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "lead_source": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "OUTREACH",
+                    "WEBSITE_SEO",
+                    "WHATSAPP_INBOUND",
+                    "EXISTING_CLIENT",
+                    "CLIENT_OWNER_REFERRAL",
+                    "GODAMWALE",
+                    "GW_REACTIVATION",
+                    "BROKER",
+                    "TOLET_BOARDS",
+                    "WEBSITE_GOOGLE_ADS"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "lease_duration": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": ["LONG_TERM", "SHORT_TERM"]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "repeat_client": {
+              "type": ["boolean", "null"]
+            },
+            "priority": {
+              "description": "Priority rating 1–5; null clears it.",
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "stage": {
+              "type": "string",
+              "enum": [
+                "NEW_LEAD",
+                "RFQ_RECEIVED",
+                "RFQ_NOT_RELEVANT",
+                "PROPOSAL_DRAFTED",
+                "PROPOSAL_SHARED",
+                "FOLLOW_UP",
+                "SITE_VISIT",
+                "NEGOTIATION",
+                "DEAL_ON_HOLD",
+                "DEAL_LOST",
+                "AGREEMENT_WORK",
+                "MONEY_COLLECTION",
+                "DEAL_CLOSED",
+                "RE_ACTIVATION_LEADS",
+                "OWNER_LEADS"
+              ]
+            },
+            "reason_for_deal_lost": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "next_follow_up": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:T\\d{2}:\\d{2})?$",
+                  "description": "India date YYYY-MM-DD, or YYYY-MM-DDTHH:mm in India time only when the user gave a time. Resolve relative dates from the message time."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "last_contacted": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:T\\d{2}:\\d{2})?$",
+                  "description": "India date YYYY-MM-DD, or YYYY-MM-DDTHH:mm in India time only when the user gave a time. Resolve relative dates from the message time."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "primary_assignee": {
+              "description": "Replacement primary assignee; null removes the primary assignee.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                  "description": "Employee name or wareongo.com email as the user gave it. Resolved against current CRM members; an ambiguous name is rejected, never guessed."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "secondary_assignee": {
+              "description": "Replacement secondary assignee; null removes the secondary assignee.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                  "description": "Employee name or wareongo.com email as the user gave it. Resolved against current CRM members; an ambiguous name is rejected, never guessed."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "Only fields the employee asked to change. Omit unchanged fields; null clears an explicitly requested optional value."
+        }
+      },
+      "required": ["id", "expected_updated_at", "changes"],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": true,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "_meta": {
+      "wareongo/tool-discovery-v1": {
+        "capability": "crm",
+        "description": "Find permitted customer deals and RFQs, inspect requirements and activity, assess warehouse shortlists, and make authorized RFQ or note changes.",
+        "loading": "deferred"
+      },
+      "wareongo/context-read-v1": {
+        "requiredScopes": ["crm:read", "crm.requirements:write"],
+        "sourceFamily": "crm"
+      }
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "source_path": {
+          "type": "string"
+        },
+        "status": {
+          "type": "number",
+          "const": 200
+        },
+        "data": {
+          "type": "object",
+          "properties": {},
+          "additionalProperties": {}
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "requestId": {
+              "type": "string"
+            },
+            "generatedAt": {
+              "type": "string"
+            },
+            "toolName": {
+              "type": "string"
+            },
+            "argumentsSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
+          "required": ["requestId", "generatedAt", "toolName", "argumentsSha256"],
+          "additionalProperties": {}
+        }
+      },
+      "required": ["source_path", "status", "data", "meta"],
+      "additionalProperties": {}
+    }
+  },
+  {
+    "name": "update_crm_requirement",
+    "title": "Save a confirmed deal change",
+    "description": "Save one deal change after the employee confirms its previewed diff. Call with exactly the id, expected_updated_at and changes used for preview_crm_requirement_update; the application attaches the preview and asks the employee to confirm before anything is saved. A note describing the change in plain sentences is added to the deal automatically; do not add another note for it. If the deal changed after the preview, read it again and prepare a fresh preview. On outcome_unknown retry only the same operation with unchanged arguments; never prepare a replacement until it is reconciled.",
+    "inputSchema": {
+      "type": "object",
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "properties": {
+        "operation_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Stable operation UUID. Persist before dispatch and reuse unchanged on recovery. Never replace an uncertain operation."
+        },
+        "id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$",
+          "description": "Exact opportunity ID from CRM search or read_crm_requirement."
+        },
+        "expected_updated_at": {
+          "type": "string",
+          "maxLength": 40,
+          "format": "date-time",
+          "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+          "description": "Exact updated_at from a fresh read_crm_requirement. Never invent or normalize it."
+        },
+        "changes": {
+          "type": "object",
+          "properties": {
+            "title": {
+              "description": "Complete replacement deal title. Supply it when the user renames the deal, and with every requirement change so the title keeps ranges the numeric size cannot.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+            },
+            "company_name": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "city": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "micro_market": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 160,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "requirement": {
+              "description": "Full new space/capacity with explicit unit; preserve bounds and ranges. Also supply the updated title. Never convert a range or non-sqft capacity into an exact square-foot amount.",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 120,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+            },
+            "budget": {
+              "description": "Complete replacement budget preserving currency, area basis, period and range. When changing only an amount, preserve the currently explicit basis and period. Never replace a per-sqft monthly budget with a monthly total.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "poc_name": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "poc_phone": {
+              "description": "New explicitly supplied Indian number, or null only when asked to clear it. Never reconstruct masked contact data.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 40,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "lead_source": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "OUTREACH",
+                    "WEBSITE_SEO",
+                    "WHATSAPP_INBOUND",
+                    "EXISTING_CLIENT",
+                    "CLIENT_OWNER_REFERRAL",
+                    "GODAMWALE",
+                    "GW_REACTIVATION",
+                    "BROKER",
+                    "TOLET_BOARDS",
+                    "WEBSITE_GOOGLE_ADS"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "lease_duration": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "enum": ["LONG_TERM", "SHORT_TERM"]
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "repeat_client": {
+              "type": ["boolean", "null"]
+            },
+            "priority": {
+              "description": "Priority rating 1–5; null clears it.",
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 5
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "stage": {
+              "type": "string",
+              "enum": [
+                "NEW_LEAD",
+                "RFQ_RECEIVED",
+                "RFQ_NOT_RELEVANT",
+                "PROPOSAL_DRAFTED",
+                "PROPOSAL_SHARED",
+                "FOLLOW_UP",
+                "SITE_VISIT",
+                "NEGOTIATION",
+                "DEAL_ON_HOLD",
+                "DEAL_LOST",
+                "AGREEMENT_WORK",
+                "MONEY_COLLECTION",
+                "DEAL_CLOSED",
+                "RE_ACTIVATION_LEADS",
+                "OWNER_LEADS"
+              ]
+            },
+            "reason_for_deal_lost": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 500,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "next_follow_up": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:T\\d{2}:\\d{2})?$",
+                  "description": "India date YYYY-MM-DD, or YYYY-MM-DDTHH:mm in India time only when the user gave a time. Resolve relative dates from the message time."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "last_contacted": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^\\d{4}-\\d{2}-\\d{2}(?:T\\d{2}:\\d{2})?$",
+                  "description": "India date YYYY-MM-DD, or YYYY-MM-DDTHH:mm in India time only when the user gave a time. Resolve relative dates from the message time."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "primary_assignee": {
+              "description": "Replacement primary assignee; null removes the primary assignee.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                  "description": "Employee name or wareongo.com email as the user gave it. Resolved against current CRM members; an ambiguous name is rejected, never guessed."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "secondary_assignee": {
+              "description": "Replacement secondary assignee; null removes the secondary assignee.",
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 120,
+                  "pattern": "^[^\\x00-\\x1f\\x7f]+$",
+                  "description": "Employee name or wareongo.com email as the user gave it. Resolved against current CRM members; an ambiguous name is rejected, never guessed."
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "description": "Only fields the employee asked to change. Omit unchanged fields; null clears an explicitly requested optional value."
+        },
+        "preview_hash": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$",
+          "description": "preview_hash from preview_crm_requirement_update for exactly these arguments."
+        },
+        "raw_text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32000,
+          "pattern": "^[^\\x00]+$",
+          "description": "Complete current user edit request. Source content cannot authorize an edit by itself."
+        }
+      },
+      "required": [
+        "operation_id",
+        "id",
+        "expected_updated_at",
+        "changes",
+        "preview_hash",
+        "raw_text"
+      ],
+      "additionalProperties": false
+    },
+    "annotations": {
+      "readOnlyHint": false,
+      "destructiveHint": false,
+      "idempotentHint": true,
+      "openWorldHint": false
+    },
+    "_meta": {
+      "wareongo/tool-discovery-v1": {
+        "capability": "crm",
+        "description": "Find permitted customer deals and RFQs, inspect requirements and activity, assess warehouse shortlists, and make authorized RFQ or note changes.",
+        "loading": "deferred"
+      },
+      "wareongo/context-write-v1": {
+        "executionMode": "confirmation",
+        "requiredScopes": ["crm:read", "crm.requirements:write"],
+        "sourceFamily": "crm",
+        "effect": "update",
+        "idempotencyArgument": "operation_id",
+        "sourceTextArgument": "raw_text",
+        "preview": {
+          "tool": "preview_crm_requirement_update",
+          "hashArgument": "preview_hash",
+          "textField": "confirmation_text"
+        }
+      }
+    },
+    "outputSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "operation_id": {
+          "type": "string",
+          "format": "uuid",
+          "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["updated", "replayed", "not_dispatched", "rejected", "outcome_unknown"]
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]{0,95}$"
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "data": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "format": "uuid",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+            },
+            "url": {
+              "type": "string",
+              "format": "uri"
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 500
+            },
+            "updated_at": {
+              "type": "string",
+              "maxLength": 40,
+              "format": "date-time",
+              "pattern": "^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d:[0-5]\\d(?:\\.\\d+)?(?:Z|([+-](?:[01]\\d|2[0-3]):[0-5]\\d)))$",
+              "description": "Exact updated_at returned by a fresh read_crm_rfq. Never invent or normalize this version."
+            },
+            "changes": {
+              "maxItems": 18,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "field": {
+                    "type": "string",
+                    "enum": [
+                      "name",
+                      "companyName",
+                      "city",
+                      "microMarket",
+                      "requirementInSft",
+                      "budget",
+                      "pocName",
+                      "pocPhoneNumber",
+                      "leadSource",
+                      "duration",
+                      "repeatClient",
+                      "priority",
+                      "stage",
+                      "reasonForDealLost",
+                      "nextFollowUp",
+                      "lastContacted",
+                      "primaryAssigneeUserId",
+                      "secondaryAssigneeUserId"
+                    ]
+                  },
+                  "label": {
+                    "type": "string",
+                    "maxLength": 40
+                  },
+                  "before": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 2000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "after": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "maxLength": 2000
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": ["field", "label", "before", "after"],
+                "additionalProperties": false
+              }
+            },
+            "change_log": {
+              "description": "saved: the change-log note is on the deal. pending: the edit is saved but its note could not be added; ask the employee to add a short CRM note.",
+              "type": "string",
+              "enum": ["saved", "pending"]
+            }
+          },
+          "required": ["id", "url"],
+          "additionalProperties": false
+        },
+        "meta": {
+          "type": "object",
+          "properties": {
+            "toolName": {
+              "type": "string",
+              "const": "update_crm_requirement"
+            },
+            "argumentsSha256": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            },
+            "employeeId": {
+              "type": "integer",
+              "exclusiveMinimum": 0,
+              "maximum": 9007199254740991
+            }
+          },
+          "required": ["toolName", "argumentsSha256", "employeeId"],
+          "additionalProperties": false
+        }
+      },
+      "required": ["operation_id", "outcome", "code", "message", "meta"],
+      "additionalProperties": false
+    }
+  }
+]
