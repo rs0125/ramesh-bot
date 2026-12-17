@@ -94,7 +94,7 @@ Versions below are pinned in the current package manifests, not a claim about th
 | Area                   | Current choice                                                                    |
 | ---------------------- | --------------------------------------------------------------------------------- |
 | Runtime                | Node.js `>=22.16 <23`; TypeScript; ECMAScript modules                             |
-| WhatsApp transport     | `@whiskeysockets/baileys` `7.0.0-rc14`                                            |
+| WhatsApp transport     | `@whiskeysockets/baileys` `7.0.2`                                                 |
 | Agent runtime          | `@langchain/langgraph` `1.4.18`, typed conversational and general tool graphs     |
 | Model client           | `openai` `7.25.0`, Responses API, `gpt-5.6-terra` default                         |
 | MCP scaffold           | `@modelcontextprotocol/client` `2.1.0`, Streamable HTTP                           |
@@ -236,7 +236,7 @@ State updates clear any previous QR. A QR event then installs the new QR value. 
 
 ### Reconnection policy
 
-The following disconnect reasons are terminal: `loggedOut`, `badSession`, `connectionReplaced`, and `forbidden`. The client stops retrying and reports an error. Clicking connect/reconnect cannot repair revoked or invalid credentials by itself; these cases may require relinking or operator recovery.
+The worker stops on logout, replacement, forbidden access, version rejection (405) and invalid sessions. Baileys also reports a missing stream acknowledgement as `badSession` (500). When the error contains an `ack` node for a Status, message or receipt, the worker retries with the saved credentials. All other 500s require operator recovery.
 
 `restartRequired` schedules a 500 ms retry. Other failures use equal jitter around a growing retry ceiling:
 

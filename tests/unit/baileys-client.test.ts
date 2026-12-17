@@ -327,6 +327,101 @@ test('reconnect delays are bounded and revoked sessions are terminal', () => {
   assert.equal(reconnectDelay(405, 0), null, 'a rejected version must not spin indefinitely');
 });
 
+test('a missing stream acknowledgement reconnects with saved credentials and respects stop', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sessions: FakeSession[] = [];
+  const logs: string[] = [];
+  const client = new BaileysClient({
+    createSession: async () => {
+      const session = new FakeSession();
+      sessions.push(session);
+      return session;
+    },
+    logger: pino(
+      { level: 'warn' },
+      {
+        write: (line: string) => {
+          logs.push(line);
+        },
+      },
+    ),
+    onQr() {},
+    handleMessage: async () => 'ignored',
+  });
+  const drop = (session: FakeSession, kind: string) => {
+    session.events.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: {
+        error: {
+          output: { statusCode: DisconnectReason.badSession },
+          data: {
+            tag: 'ack',
+            attrs: { class: kind, id: 'PRIVATE_ID', participant: 'PRIVATE_JID' },
+          },
+        },
+      },
+    });
+    assert.equal(client.getStatus().state, 'reconnecting');
+  };
+  try {
+    await client.start();
+    sessions[0]!.events.emit('connection.update', { connection: 'open' });
+    drop(sessions[0]!, 'status');
+    t.mock.timers.tick(499);
+    assert.equal(sessions.length, 1);
+    t.mock.timers.tick(501);
+    await tick();
+    assert.equal(sessions.length, 2);
+    assert.equal(sessions[0]!.closed, true);
+    assert.equal(sessions[0]!.saved, 1);
+    assert.equal(sessions[0]!.events.listenerCount('connection.update'), 0);
+    assert.equal(JSON.parse(logs[0]!).code, 500);
+    assert.equal(JSON.parse(logs[0]!).missingAck, 'status');
+    sessions[1]!.events.emit('connection.update', { connection: 'open' });
+    assert.equal(client.getStatus().state, 'connected');
+    drop(sessions[1]!, 'receipt');
+    await client.stop();
+    t.mock.timers.tick(60_000);
+    await tick();
+    assert.equal(sessions.length, 2);
+    assert.equal(client.getStatus().state, 'stopped');
+    assert.doesNotMatch(JSON.stringify([logs, client.getStatus()]), /PRIVATE_/);
+  } finally {
+    await client.stop();
+  }
+});
+
+test('only structured acknowledgement failures can bypass the terminal 500 policy', async () => {
+  const session = new FakeSession();
+  const client = new BaileysClient({
+    createSession: async () => session,
+    logger: pino({ level: 'silent' }),
+    onQr() {},
+    handleMessage: async () => 'ignored',
+  });
+  const ack = { tag: 'ack', attrs: { class: 'status' } };
+  for (const [code, data] of [
+    [500, undefined],
+    [500, { tag: 'conflict' }],
+    [500, { tag: 'ack' }],
+    [500, { tag: 'ack', attrs: { class: 'unknown' } }],
+    [401, ack],
+    [403, ack],
+    [405, ack],
+    [440, ack],
+  ] as const) {
+    await client.start();
+    session.events.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: {
+        error: { output: { statusCode: code }, data, message: 'Stream Errored (ack)' },
+      },
+    });
+    assert.equal(client.getStatus().state, 'error');
+    await client.stop();
+  }
+});
+
 test('a rejected protocol version shows the cause and allows a fresh manual connection', async () => {
   const sessions: FakeSession[] = [];
   const logs: string[] = [];

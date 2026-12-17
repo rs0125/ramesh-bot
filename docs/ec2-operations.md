@@ -133,7 +133,25 @@ socket, with a five-second deadline and fallback to the last resolved version
 not execute downloaded source. A `405` stops automatic retries and records a
 version-specific error in admin activity. **Reconnect** fetches the version again;
 repeatedly clearing authentication cannot repair a protocol-version rejection.
-Connection-close logs retain only the numeric reason, never provider payloads.
+Connection-close logs retain the numeric reason and, when recognized, a missing acknowledgement class.
+
+### WhatsApp closes about 50 minutes after connecting
+
+On 13–17 December 2026, eight connections closed with code 500. The last three
+lasted almost exactly 50 minutes each. This matches the
+[Baileys Status acknowledgement issue](https://github.com/WhiskeySockets/Baileys/issues/2858).
+The original logs recorded only the number, so the missing acknowledgement class is unconfirmed.
+
+Baileys 7.0.2 handles live and queued Status updates. The worker logs
+`missingAck` as `status`, `message` or `receipt` when WhatsApp identifies an
+unacknowledged item in a 500 stream error. These interruptions retry automatically
+using the existing pairing. Other 500s still stop the worker. Inspect linked
+devices before considering a relink.
+
+After deployment, check authenticated `/v1/status` for `connected`, then check
+again after 50 minutes. Compare `updatedAt` and the `whatsapp_disconnected`
+events in the service journal to distinguish an uninterrupted connection from
+an automatic recovery. A successful `/healthz` alone only verifies worker readiness.
 
 ### Stored state
 
