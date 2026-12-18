@@ -22,7 +22,10 @@ const waitForAbort = (signal: AbortSignal) =>
     if (signal.aborted) reject(signal.reason);
     else signal.addEventListener('abort', () => reject(signal.reason), { once: true });
   });
-function modelForDeadline(): TextModel {
+function modelForDeadline(
+  stall = waitForAbort,
+  onFormat?: (researchLimited: boolean) => void,
+): TextModel {
   return {
     async complete(request, signal) {
       if (request.stage === 'converser')
@@ -44,7 +47,7 @@ function modelForDeadline(): TextModel {
         );
       if (request.stage === 'verifier')
         return result('{"supported":true,"feedback":"","repair":"none"}');
-      assert.equal(JSON.parse(request.messages[0]!.content).research_limited, true);
+      onFormat?.(JSON.parse(request.messages[0]!.content).research_limited);
       return result(
         'I found five recorded Bengaluru warehouses. Current availability needs confirmation. I could not finish checking CRM priorities in this reply.',
       );
@@ -60,43 +63,87 @@ function modelForDeadline(): TextModel {
                 { id: 'supply', name: 'search_warehouses', arguments: '{"city":"Bengaluru"}' },
               ],
             };
-          return waitForAbort(signal);
+          return stall(signal);
         },
         accept() {},
       };
     },
   };
 }
-test('research deadline finalizes retained evidence under the original authority and tool budget', async () => {
-  const fixture = createSalesFixture();
-  const reply = await new AssistantService(
-    { model: 'fixture', timeoutMs: 1200 },
-    modelForDeadline(),
-    undefined,
-    undefined,
-    undefined,
-    fixture.service,
-  ).prepare(message, undefined, trusted);
-  assert.equal(reply.trace.outcome, 'completed');
-  assert.equal(reply.trace.limitedBy, 'research_deadline');
-  assert.match(reply.text, /five recorded/);
-  assert.ok(reply.businessEvidence);
-  assert.deepEqual(
-    fixture.state.calls.map((c) => c.tool),
-    ['search_warehouses'],
-  );
-  assert.deepEqual(
-    reply.trace.stages.map((s) => s.stage),
-    ['converser', 'planner', 'worker', 'executor', 'formatter', 'verifier'],
-  );
-});
-test('hard finalization timeout preserves completed stages and emits no unverified evidence', async () => {
+// Modules 12 and 29 reserve a quarter of the budget, capped at one minute.
+// Known gap: for 1200 ms AssistantService ends research at 600 ms instead
+// of 900 ms. Exercise recovery in both profiles. Extend the no-early-abort
+// assertion to the short profile once the budget policy is reconciled.
+for (const { timeoutMs, researchMs } of [
+  { timeoutMs: 240_000, researchMs: 180_000 },
+  { timeoutMs: 1200, researchMs: 900 },
+]) {
+  test(`research cutoff keeps verified supply and discloses unfinished CRM work (${timeoutMs} ms budget)`, async (t) => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: message.sentAtMs });
+    const fixture = createSalesFixture();
+    // The graph catches model errors at the cutoff. Record the observations
+    // here and assert them outside the graph so it cannot swallow a failure.
+    let abortedBeforeCutoff: boolean | undefined;
+    let abortedAtCutoff: boolean | undefined;
+    let formatterLimited: boolean | undefined;
+    const model = modelForDeadline(
+      (signal) => {
+        t.mock.timers.tick(researchMs - 1);
+        abortedBeforeCutoff = signal.aborted;
+        t.mock.timers.tick(1);
+        abortedAtCutoff = signal.aborted;
+        return Promise.reject(signal.reason ?? new Error('Research exceeded its budget'));
+      },
+      (limited) => {
+        formatterLimited = limited;
+      },
+    );
+    const reply = await new AssistantService(
+      { model: 'fixture', timeoutMs },
+      model,
+      undefined,
+      undefined,
+      undefined,
+      fixture.service,
+    ).prepare(message, undefined, trusted);
+    if (timeoutMs === 240_000) {
+      assert.equal(abortedBeforeCutoff, false, 'research still had one millisecond');
+    } else if (abortedBeforeCutoff) {
+      t.diagnostic('Known gap: research stopped before the documented 900 ms cutoff.');
+    }
+    assert.equal(abortedAtCutoff, true, 'time must be left for formatting and verification');
+    assert.equal(formatterLimited, true, 'the formatter must know the research was incomplete');
+    assert.equal(reply.trace.outcome, 'completed');
+    assert.equal(reply.trace.limitedBy, 'research_deadline');
+    assert.match(reply.text, /five recorded/);
+    assert.match(reply.text, /could not finish checking CRM priorities/);
+    assert.ok(reply.businessEvidence);
+    assert.deepEqual(
+      fixture.state.calls.map((call) => call.tool),
+      ['search_warehouses'],
+    );
+    assert.deepEqual(
+      reply.trace.stages.map((stage) => stage.stage),
+      ['converser', 'planner', 'worker', 'executor', 'formatter', 'verifier'],
+    );
+    const canDeliver = () =>
+      fixture.service.canDeliver(trusted.key, reply.businessEvidence, new AbortController().signal);
+    assert.equal(await canDeliver(), true);
+    fixture.state.active = false;
+    assert.equal(await canDeliver(), false, 'partial evidence still requires active access');
+  });
+}
+
+test('hard finalization timeout preserves completed stages and emits no unverified evidence', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: message.sentAtMs });
   const fixture = createSalesFixture();
   const model = modelForDeadline();
-  model.complete = async (request, signal) =>
-    request.stage === 'converser'
-      ? result('{"route":"direct","objective":"Say hello","reply":"Hi"}')
-      : waitForAbort(signal!);
+  model.complete = async (request, signal) => {
+    if (request.stage === 'converser')
+      return result('{"route":"direct","objective":"Say hello","reply":"Hi"}');
+    t.mock.timers.tick(250);
+    return waitForAbort(signal!);
+  };
   const reply = await new AssistantService(
     { model: 'fixture', timeoutMs: 250 },
     model,
