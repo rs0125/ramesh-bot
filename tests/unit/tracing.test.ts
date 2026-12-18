@@ -51,25 +51,30 @@ const settle = async () => {
   await new Promise((resolve) => setTimeout(resolve, 50));
 };
 
+const tracingEnv = ['LANGSMITH_TRACING', 'LANGCHAIN_TRACING_V2', 'LANGSMITH_API_KEY'];
+const saved = tracingEnv.map((key) => [key, process.env[key]] as const);
+test.afterEach(() => {
+  setSharedClient(undefined);
+  for (const [key, value] of saved) {
+    if (value === undefined) delete process.env[key];
+    else process.env[key] = value;
+  }
+});
+
 test('tracing is a no-op unless LANGSMITH_TRACING=true', async () => {
-  const previous = process.env.LANGSMITH_TRACING;
   delete process.env.LANGSMITH_TRACING;
   delete process.env.LANGCHAIN_TRACING_V2;
-  try {
-    assert.equal(tracingEnabled(), false);
-    assert.equal(tracedModel(model), model);
-    assert.equal(
-      await traceTurn(
-        {},
-        { metadata: {}, tags: [] },
-        async () => 7,
-        () => ({}),
-      ),
-      7,
-    );
-  } finally {
-    if (previous !== undefined) process.env.LANGSMITH_TRACING = previous;
-  }
+  assert.equal(tracingEnabled(), false);
+  assert.equal(tracedModel(model), model);
+  assert.equal(
+    await traceTurn(
+      {},
+      { metadata: {}, tags: [] },
+      async () => 7,
+      () => ({}),
+    ),
+    7,
+  );
 });
 
 test('a turn records a root span with graph nodes, model calls and gate spans nested under it', async () => {
@@ -77,72 +82,79 @@ test('a turn records a root span with graph nodes, model calls and gate spans ne
   process.env.LANGSMITH_API_KEY = 'test-only';
   const memory = memoryClient();
   setSharedClient(memory.client);
-  try {
-    const traced = tracedModel(model);
-    assert.notEqual(traced, model);
-    assert.equal(tracedModel(traced), traced, 'wrapping is idempotent');
-    const reply = await new AssistantService(config, model).prepare(message);
-    assert.equal(reply.text, 'formatter reply');
-    await traceTurn(
-      { input: 'gate' },
-      { metadata: {}, tags: [] },
-      async () => {
-        traceGate({ stage: 'executor', code: 'BATCH_NOT_ALLOWED', blocking: false });
-      },
-      () => ({}),
-    );
-    await settle();
-    const runs = [...memory.runs.values()];
-    const named = (name: string) => runs.filter((run) => run.name === name);
-    const ancestors = (run: Recorded) => {
-      const chain: string[] = [];
-      for (let parent = run.parent_run_id; parent; parent = memory.runs.get(parent)?.parent_run_id)
-        chain.push(memory.runs.get(parent)?.name ?? '?');
-      return chain;
-    };
-    assert.equal(named('ramesh.turn').length, 2);
-    for (const stage of ['converser', 'formatter']) {
-      const [call] = named(`model.${stage}`);
-      assert.ok(call, `model.${stage} span`);
-      const chain = ancestors(call!);
-      assert.equal(chain[0], stage, `model.${stage} nests under its graph node`);
-      assert.equal(chain.at(-1), 'ramesh.turn');
-    }
-    const [gate] = named('gate:BATCH_NOT_ALLOWED');
-    assert.ok(gate);
-    assert.deepEqual(ancestors(gate!), ['ramesh.turn']);
-  } finally {
-    setSharedClient(undefined);
-    delete process.env.LANGSMITH_TRACING;
+  const traced = tracedModel(model);
+  assert.notEqual(traced, model);
+  assert.equal(tracedModel(traced), traced, 'wrapping is idempotent');
+  const reply = await new AssistantService(config, model).prepare(message);
+  assert.equal(reply.text, 'formatter reply');
+  await traceTurn(
+    { input: 'gate' },
+    { metadata: {}, tags: [] },
+    async () => {
+      traceGate({ stage: 'executor', code: 'BATCH_NOT_ALLOWED', blocking: false });
+    },
+    () => ({}),
+  );
+  await settle();
+  const runs = [...memory.runs.values()];
+  const named = (name: string) => runs.filter((run) => run.name === name);
+  const ancestors = (run: Recorded) => {
+    const chain: string[] = [];
+    for (let parent = run.parent_run_id; parent; parent = memory.runs.get(parent)?.parent_run_id)
+      chain.push(memory.runs.get(parent)?.name ?? '?');
+    return chain;
+  };
+  assert.equal(named('ramesh.turn').length, 2);
+  for (const stage of ['converser', 'formatter']) {
+    const [call] = named(`model.${stage}`);
+    assert.ok(call, `model.${stage} span`);
+    const chain = ancestors(call!);
+    assert.equal(chain[0], stage, `model.${stage} nests under its graph node`);
+    assert.equal(chain.at(-1), 'ramesh.turn');
   }
+  const [gate] = named('gate:BATCH_NOT_ALLOWED');
+  assert.ok(gate);
+  assert.deepEqual(ancestors(gate!), ['ramesh.turn']);
 });
 
-test('an unreachable tracing endpoint never fails or delays a reply', async () => {
-  process.env.LANGSMITH_TRACING = 'true';
-  process.env.LANGSMITH_API_KEY = 'test-only';
-  setSharedClient(
-    new Client({
-      apiUrl: 'http://127.0.0.1:9',
-      apiKey: 'test-only',
-      autoBatchTracing: false,
-      callerOptions: { maxRetries: 0 },
-    }),
-  );
-  // The SDK reports upload failures on the console; capture them instead of printing.
-  const logged: unknown[] = [];
-  const original = console.error;
-  console.error = (...args: unknown[]) => void logged.push(args);
-  try {
-    const agent = new AssistantService(config, model);
-    const started = Date.now();
-    const reply = await agent.prepare(message);
-    assert.equal(reply.text, 'formatter reply');
-    assert.equal(reply.trace.outcome, 'completed');
-    assert.ok(Date.now() - started < 1000, 'tracing failures stay in the background');
-    await new Promise((resolve) => setTimeout(resolve, 300));
-  } finally {
-    console.error = original;
-    setSharedClient(undefined);
-    delete process.env.LANGSMITH_TRACING;
-  }
-});
+for (const scenario of ['times out', 'is still pending']) {
+  test(`a reply completes when a trace upload ${scenario}`, { timeout: 5000 }, async (t) => {
+    process.env.LANGSMITH_TRACING = 'true';
+    process.env.LANGSMITH_API_KEY = 'test-only';
+    const timeout = new DOMException('Tracing endpoint unreachable', 'TimeoutError');
+    let release!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let uploads = 0;
+    // Keep the actual LangSmith client and spans. Only replace HTTP, so no
+    // socket or SDK connection retries can outlive the test.
+    setSharedClient(
+      new Client({
+        apiUrl: 'https://tracing.invalid',
+        apiKey: 'test-only',
+        autoBatchTracing: false,
+        fetchImplementation: async (_url, init) => {
+          if (init?.method === 'POST') uploads++;
+          if (scenario === 'is still pending') await pending;
+          throw timeout;
+        },
+      }),
+    );
+    const original = console.error;
+    t.mock.method(console, 'error', (...args: unknown[]) => {
+      if (!args.includes(timeout)) original(...args);
+    });
+    try {
+      const reply = await new AssistantService(config, model).prepare(message);
+      assert.ok(uploads > 0, 'tracing must actually attempt an upload');
+      assert.equal(reply.text, 'formatter reply');
+      assert.equal(reply.trace.outcome, 'completed');
+    } finally {
+      // A slow upload stays unresolved for the entire turn. Waiting for it
+      // on the reply path would prevent the assertions above from running.
+      release();
+      await settle();
+    }
+  });
+}
