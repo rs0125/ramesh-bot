@@ -391,6 +391,139 @@ test('a missing stream acknowledgement reconnects with saved credentials and res
   }
 });
 
+test('logs socket duration and actual retry delay, then separates removal from a local stop', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: Date.UTC(2026, 11, 18) });
+  const logs: Record<string, unknown>[] = [];
+  const sessions: FakeSession[] = [];
+  const client = new BaileysClient({
+    createSession: async () => {
+      const session = new FakeSession();
+      sessions.push(session);
+      return session;
+    },
+    logger: pino(
+      { level: 'info' },
+      {
+        write(line: string) {
+          logs.push(JSON.parse(line));
+        },
+      },
+    ),
+    onQr() {},
+    handleMessage: async () => 'ignored',
+  });
+  try {
+    await client.start();
+    sessions[0]!.events.emit('connection.update', { qr: 'PRIVATE_QR' });
+    sessions[0]!.events.emit('connection.update', { connection: 'open' });
+    t.mock.timers.tick(3_000_000);
+    sessions[0]!.events.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: {
+        error: {
+          output: { statusCode: 503 },
+          data: { tag: 'stream:error', attrs: { id: 'PRIVATE_ID' } },
+        },
+      },
+    });
+    const first = logs[1]!;
+    assert.equal(first.phase, 'connected');
+    assert.equal(first.connectedMs, 3_000_000);
+    assert.equal(first.code, 503);
+    const delay = first.retryDelayMs;
+    assert.ok(typeof delay === 'number' && delay >= 500 && delay <= 1000);
+    t.mock.timers.tick(delay - 1);
+    await tick();
+    assert.equal(sessions.length, 1);
+    t.mock.timers.tick(1);
+    await tick();
+    assert.equal(sessions.length, 2);
+    sessions[1]!.events.emit('connection.update', { connection: 'open' });
+    t.mock.timers.tick(1_217_000);
+    sessions[1]!.events.emit('connection.update', {
+      connection: 'close',
+      lastDisconnect: {
+        error: {
+          output: { statusCode: 401 },
+          data: { tag: 'conflict', attrs: { type: 'device_removed', jid: 'PRIVATE_JID' } },
+          message: 'PRIVATE_PAYLOAD',
+        },
+      },
+    });
+    assert.equal(client.getStatus().state, 'error');
+    t.mock.timers.tick(60_000);
+    await tick();
+    assert.equal(sessions.length, 2);
+    await client.stop();
+    assert.deepEqual(
+      logs.map((row) => row.event),
+      [
+        'whatsapp_connected',
+        'whatsapp_disconnected',
+        'whatsapp_connected',
+        'whatsapp_disconnected',
+      ],
+    );
+    const last = logs[3]!;
+    assert.equal(last.connectedMs, 1_217_000);
+    assert.equal(last.conflictType, 'device_removed');
+    assert.equal(last.retryDelayMs, null);
+    assert.doesNotMatch(JSON.stringify([logs, client.getStatus()]), /PRIVATE_/);
+  } finally {
+    await client.stop();
+  }
+});
+
+test('credential and reconnect errors never serialize the exception or provider body', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const logs: string[] = [];
+  const session = new FakeSession();
+  const failure = Object.assign(new Error('PRIVATE_EXCEPTION'), {
+    code: 'ECONNRESET',
+    body: 'PRIVATE_DETAIL',
+  });
+  let attempts = 0;
+  const client = new BaileysClient({
+    createSession: async () => {
+      if (++attempts === 2) throw failure;
+      return session;
+    },
+    logger: pino(
+      { level: 'warn' },
+      {
+        write(line: string) {
+          logs.push(line);
+        },
+      },
+    ),
+    onQr() {},
+    handleMessage: async () => 'ignored',
+    retryDelay: () => 5,
+  });
+  try {
+    await client.start();
+    session.events.emit('connection.update', { connection: 'close' });
+    t.mock.timers.tick(5);
+    await tick();
+    t.mock.timers.tick(5);
+    await tick();
+    assert.equal(attempts, 3);
+    session.saveCredentials = async () => {
+      throw failure;
+    };
+    session.events.emit('creds.update', {});
+    await tick();
+    assert.equal(client.getStatus().state, 'error');
+    const rows = logs.map((line) => JSON.parse(line));
+    assert.equal(rows[1].event, 'whatsapp_reconnect_failed');
+    assert.equal(rows[1].networkCode, 'ECONNRESET');
+    assert.equal(rows[2].event, 'whatsapp_auth_storage_failed');
+    assert.doesNotMatch(logs.join(''), /PRIVATE_/);
+  } finally {
+    await client.stop();
+  }
+});
+
 test('only structured acknowledgement failures can bypass the terminal 500 policy', async () => {
   const session = new FakeSession();
   const client = new BaileysClient({

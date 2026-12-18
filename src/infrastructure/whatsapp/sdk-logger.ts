@@ -13,7 +13,7 @@ const safeCodes = new Set([
   'UND_ERR_SOCKET',
 ]);
 
-function errorCode(value: unknown): string | undefined {
+export function networkErrorCode(value: unknown): string | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const record = value as Record<string, unknown>;
   for (const candidate of [record, record.err, record.error]) {
@@ -30,7 +30,7 @@ export function privateTransportLogger(sink: Logger): Logger {
     get(target, property) {
       if (typeof property === 'string' && methods.has(property))
         return (...args: unknown[]) => {
-          const code = errorCode(args[0]);
+          const code = networkErrorCode(args[0]);
           const method = property as 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
           target[method](
             { event: 'whatsapp_transport_log', ...(code ? { code } : {}) },

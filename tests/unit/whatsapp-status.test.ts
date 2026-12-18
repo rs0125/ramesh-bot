@@ -92,5 +92,9 @@ test('live and offline WhatsApp Status updates get receipts without entering the
     attrs: {},
     content: [{ tag: 'ack', attrs: { class: 'status', id: 'fixture' } }],
   });
-  assert.deepEqual(classifyDisconnect(await closed), { code: 500, missingAck: 'status' });
+  assert.deepEqual(classifyDisconnect(await closed), {
+    code: 500,
+    source: 'stream_error',
+    missingAck: 'status',
+  });
 });

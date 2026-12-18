@@ -92,6 +92,35 @@ Supabase migrations are separate from release automation. Migrations `2026100100
 
 ## State and recovery
 
+### Trace a WhatsApp disconnect
+
+Check the service journal before reconnecting. At the default info level this
+shows connections, authenticated controls and failures in chronological order.
+
+```sh
+sudo journalctl -u wareongo-bot --since '24 hours ago' --no-pager -o short-iso \
+  --grep='"event":"whatsapp_(connected|disconnected|control|reconnect_failed|auth_storage_failed)"'
+```
+
+- `whatsapp_connected` confirms the socket opened. `whatsapp_control` records the
+  validated `action` when processing starts. It does not identify an operator or
+  guarantee success. A deliberate stop skips the unexpected disconnect handler.
+- `whatsapp_disconnected` records the prior `phase` and, for an open connection,
+  `connectedMs`. A numeric `retryDelayMs` means a retry was scheduled. A null
+  value means automatic retries stopped. Look for the next `whatsapp_connected`
+  to verify recovery.
+- `source` distinguishes a recognized stream error, connection failure or network
+  error. Unrecognized causes remain `unknown`. A stream conflict may report
+  `conflictType` as `device_removed`, `replaced` or `other`. A bare 401 means the
+  session was logged out. Even a confirmed device removal cannot tell us who
+  initiated it or whether the primary phone was inactive.
+- `whatsapp_reconnect_failed` records a failed retry. `networkCode` is limited to
+  recognized network errors. `whatsapp_auth_storage_failed` stops the client so
+  the operator can investigate local storage before reconnecting.
+
+These events exclude provider payloads, identifiers, exception text, credentials
+and QR codes. The worker cannot recover missing details from older logs.
+
 ### Relink a logged-out WhatsApp account
 
 In the production-connected admin, open **Connection → Relink WhatsApp → Get a new QR code**.
@@ -133,7 +162,6 @@ socket, with a five-second deadline and fallback to the last resolved version
 not execute downloaded source. A `405` stops automatic retries and records a
 version-specific error in admin activity. **Reconnect** fetches the version again;
 repeatedly clearing authentication cannot repair a protocol-version rejection.
-Connection-close logs retain the numeric reason and, when recognized, a missing acknowledgement class.
 
 ### WhatsApp closes about 50 minutes after connecting
 

@@ -1,7 +1,7 @@
 /** Authenticated controls and inbox. Operator sends are limited to received conversations. */
 import { createHash, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import type { BotStatus } from '../../contracts/admin-api.js';
+import type { BotAction, BotStatus } from '../../contracts/admin-api.js';
 import type { AdminAccess } from '../database/admin-access.js';
 import { HttpError, jsonBody } from './json-body.js';
 import {
@@ -20,6 +20,7 @@ export interface BotControl {
 }
 
 interface ServerOptions {
+  onControl?: (action: BotAction) => void;
   resetAuth?: () => Promise<void>;
   automation?: OutboundApiOptions;
   adminAccess?: AdminAccess;
@@ -154,6 +155,7 @@ export function createAdminServer(bot: BotControl, token: string, options: Serve
     if (pendingControls >= 8) throw new HttpError(503, 'Worker busy; check status before retrying');
     pendingControls++;
     const work = controls.then(async () => {
+      options.onControl?.(action);
       if (action === 'disconnect' || action === 'reconnect' || action === 'relink')
         await bot.stop();
       if (action === 'relink') await options.resetAuth!();

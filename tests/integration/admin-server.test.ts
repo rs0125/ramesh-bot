@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 
 test('worker API protects QR data and serializes named controls', async () => {
   const actions: string[] = [];
+  const controls: string[] = [];
   let backupFails = false;
   const status: BotStatus = {
     state: 'pairing',
@@ -28,6 +29,7 @@ test('worker API protects QR data and serializes named controls', async () => {
     },
     'test-token',
     {
+      onControl: (action) => controls.push(action),
       resetAuth: async () => {
         actions.push('backup-and-reset');
         if (backupFails) throw new Error('simulated backup failure');
@@ -53,6 +55,7 @@ test('worker API protects QR data and serializes named controls', async () => {
     });
     assert.equal(rejected.status, 400);
     assert.equal(actions.length, 0);
+    assert.deepEqual(controls, []);
     const response = await fetch(`${base}/v1/control`, {
       method: 'POST',
       headers,
@@ -71,6 +74,7 @@ test('worker API protects QR data and serializes named controls', async () => {
       401,
     );
     assert.deepEqual(actions, []);
+    assert.deepEqual(controls, ['reconnect']);
     const relink = await fetch(`${base}/v1/control`, {
       method: 'POST',
       headers,
@@ -103,6 +107,7 @@ test('worker API protects QR data and serializes named controls', async () => {
       200,
       'failed relink must not block later controls',
     );
+    assert.deepEqual(controls, ['reconnect', 'relink', 'relink', 'connect']);
   } finally {
     await api.stop();
   }

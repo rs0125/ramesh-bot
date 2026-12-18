@@ -363,6 +363,8 @@ export function createApplication(
     config.api.token,
     {
       adminAccess,
+      onControl: (action) =>
+        logger.info({ event: 'whatsapp_control', action }, 'Processing WhatsApp control'),
       resetAuth: async () => {
         try {
           const backup = await resetWhatsAppAuth(db);

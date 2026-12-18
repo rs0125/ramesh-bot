@@ -12,12 +12,13 @@ import { toGreetingCandidate, toInboxCandidate } from './message.mapper.js';
 import {
   classifyDisconnect,
   reconnectDelay,
-  type ReconnectReason,
+  type DisconnectInfo,
   VERSION_REJECTED,
 } from './reconnect.policy.js';
 import { SerialQueue } from '../../lib/serial-queue.js';
 import { AuthStorageError } from '../database/auth-store.js';
 import type { DurableMessages } from './durable-messages.js';
+import { networkErrorCode } from './sdk-logger.js';
 
 interface ClientOptions {
   createSession: SessionFactory;
@@ -76,8 +77,8 @@ export class BaileysClient {
     try {
       await this.connect();
     } catch (error) {
-      if (error instanceof AuthStorageError) this.storageFailure(error);
-      else this.scheduleReconnect(undefined);
+      if (error instanceof AuthStorageError) this.storageFailure();
+      else this.scheduleReconnect();
       throw error;
     }
   }
@@ -114,7 +115,7 @@ export class BaileysClient {
     await this.retireSession();
     if (!this.running) return;
     this.update('connecting', 'Opening WhatsApp connection');
-    const session = await this.options.createSession((error) => this.storageFailure(error));
+    const session = await this.options.createSession(() => this.storageFailure());
     if (!this.running) {
       await session.close();
       return;
@@ -128,9 +129,7 @@ export class BaileysClient {
         // Serialize writes so successive SDK events cannot overwrite newer credentials.
         this.credentials = this.credentials
           .then(() => session.saveCredentials())
-          .catch((error) => {
-            this.storageFailure(error);
-          });
+          .catch(() => this.storageFailure());
       }),
       session.on('messages.upsert', (event) => {
         if (
@@ -168,6 +167,7 @@ export class BaileysClient {
     if (update.connection === 'open') {
       this.reconnectAttempts = 0;
       this.update('connected', 'WhatsApp connected');
+      this.options.logger.info({ event: 'whatsapp_connected' }, 'WhatsApp connected');
       if (this.options.durableMessages && this.replies && !this.consuming) {
         this.consuming = this.options.durableMessages.consume(
           session,
@@ -189,17 +189,29 @@ export class BaileysClient {
     }
     if (update.connection !== 'close') return;
     this.replies?.abort();
-    const { code, missingAck } = classifyDisconnect(update.lastDisconnect?.error);
-    this.options.logger.warn(
-      { event: 'whatsapp_disconnected', code, missingAck },
-      'WhatsApp connection closed',
-    );
-    this.scheduleReconnect(missingAck ? 'missingAck' : code);
+    this.scheduleReconnect(classifyDisconnect(update.lastDisconnect?.error));
   }
 
-  private scheduleReconnect(reason: ReconnectReason): void {
+  private scheduleReconnect(disconnect?: DisconnectInfo): void {
     if (!this.running) return;
+    const reason = disconnect?.missingAck ? 'missingAck' : disconnect?.code;
     const delay = (this.options.retryDelay ?? reconnectDelay)(reason, this.reconnectAttempts++);
+    if (disconnect) {
+      const phase = this.status.state;
+      this.options.logger.warn(
+        {
+          event: 'whatsapp_disconnected',
+          ...disconnect,
+          phase,
+          connectedMs:
+            phase === 'connected'
+              ? Math.max(0, Date.now() - Date.parse(this.status.updatedAt))
+              : undefined,
+          retryDelayMs: delay,
+        },
+        'WhatsApp connection closed',
+      );
+    }
     if (delay === null) {
       this.running = false;
       this.update(
@@ -216,21 +228,29 @@ export class BaileysClient {
       this.timer = undefined;
       if (!this.running) return;
       void this.connect().catch((error) => {
-        this.options.logger.error({ err: error }, 'Reconnect failed');
-        if (error instanceof AuthStorageError) this.storageFailure(error);
-        else this.scheduleReconnect(undefined);
+        if (error instanceof AuthStorageError) this.storageFailure();
+        else {
+          this.options.logger.error(
+            { event: 'whatsapp_reconnect_failed', networkCode: networkErrorCode(error) },
+            'Reconnect failed',
+          );
+          this.scheduleReconnect();
+        }
       });
     }, delay);
   }
 
-  private storageFailure(error: unknown): void {
+  private storageFailure(): void {
     if (this.storageFailed) return;
     this.storageFailed = true;
     this.running = false;
     this.replies?.abort();
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
-    this.options.logger.error({ err: error }, 'Could not persist WhatsApp authentication');
+    this.options.logger.error(
+      { event: 'whatsapp_auth_storage_failed' },
+      'Could not persist WhatsApp authentication',
+    );
     this.update('error', 'Could not save session; check worker storage before reconnecting');
     // Do not keep a live socket after a failed key write or process already queued messages.
     this.closing ??= (async () => {

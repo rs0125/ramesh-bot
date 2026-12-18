@@ -48,7 +48,16 @@ test('readiness, durable disconnect, and admin sessions survive new application 
   const headers = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
   const post = (path: string, body: unknown) =>
     fetch(base + path, { method: 'POST', headers, body: JSON.stringify(body) });
-  let app = createApplication(config, pino({ level: 'silent' }), { createSession });
+  const logs: string[] = [];
+  const logger = pino(
+    { level: 'info' },
+    {
+      write(line: string) {
+        logs.push(line);
+      },
+    },
+  );
+  let app = createApplication(config, logger, { createSession });
   try {
     await app.start();
     assert.equal(sessions, 1);
@@ -56,7 +65,11 @@ test('readiness, durable disconnect, and admin sessions survive new application 
       status: 'ok',
       release: 'a'.repeat(40),
     });
-    assert.equal((await post('/v1/control', { action: 'disconnect' })).status, 200);
+    assert.equal(
+      (await post('/v1/control', { action: 'disconnect', extra: 'PRIVATE_CONTROL_PAYLOAD' }))
+        .status,
+      200,
+    );
     assert.equal(
       (
         await post('/v1/admin/session', {
@@ -68,7 +81,7 @@ test('readiness, durable disconnect, and admin sessions survive new application 
       200,
     );
     await app.stop();
-    app = createApplication(config, pino({ level: 'silent' }), { createSession });
+    app = createApplication(config, logger, { createSession });
     await app.start();
     assert.equal(sessions, 1, 'persistent disconnect overrides auto-connect');
     assert.deepEqual(
@@ -92,6 +105,15 @@ test('readiness, durable disconnect, and admin sessions survive new application 
       400,
     );
     assert.equal((await post('/v1/admin/attempt', { key: 'not-a-hash' })).status, 400);
+    const controls = logs
+      .map((line) => JSON.parse(line))
+      .filter((row) => row.event === 'whatsapp_control');
+    assert.deepEqual(
+      controls.map((row) => row.action),
+      ['disconnect', 'connect'],
+    );
+    assert.equal(logs.join('').includes(token), false);
+    assert.doesNotMatch(logs.join(''), /PRIVATE_CONTROL_PAYLOAD/);
   } finally {
     await app.stop();
     await temporary.close();
